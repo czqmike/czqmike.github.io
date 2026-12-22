@@ -1,0 +1,63 @@
+name: Deploy Hexo to GitHub Pages
+
+on:
+  push:
+    branches:
+      - hexo_source
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages-deploy
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Shanghai
+
+    steps:
+      - name: Checkout hexo_source
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Restore post mtime from git history
+        run: |
+          git ls-files -z source/_posts | while IFS= read -r -d '' file; do
+            ts=$(git log -1 --format=%ct -- "$file")
+            if [ -n "$ts" ]; then
+              touch -d "@$ts" -- "$file"
+            fi
+          done
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate static site
+        run: npx hexo clean && npx hexo generate
+
+      - name: Deploy public/ to master
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd public
+          touch .nojekyll
+          git init -b master
+          git config user.name "czqmike"
+          git config user.email "czqmike@foxmail.com"
+          git add -A
+          git commit -m "Site updated: $(date '+%Y-%m-%d %H:%M:%S')"
+          AUTH=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH}" \
+            push --force "https://github.com/${GITHUB_REPOSITORY}.git" master:master
